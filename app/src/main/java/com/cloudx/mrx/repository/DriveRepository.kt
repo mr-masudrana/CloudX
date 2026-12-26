@@ -1,35 +1,41 @@
 package com.cloudx.mrx.repository
 
 import android.util.Base64
+import android.webkit.MimeTypeMap
+import com.cloudx.mrx.crypto.FileCipher
 import com.cloudx.mrx.data.DriveFileDao
 import com.cloudx.mrx.data.DriveFileEntity
 import com.cloudx.mrx.data.DriveFolderDao
 import com.cloudx.mrx.data.DriveFolderEntity
-import com.cloudx.mrx.crypto.FileCipher
+import com.cloudx.mrx.manifest.Manifest
+import com.cloudx.mrx.manifest.ManifestCodec
+import com.cloudx.mrx.manifest.ManifestEntry
 import com.cloudx.mrx.telegram.TelegramClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.util.UUID
 
-private const val FOLDER_TAG = "#folderdef:"
 const val TRASH_PATH = "/.Trash"
 
+private const val MANIFEST_TAG = "#manifest"
+private const val ID_TAG = "#id:"
+private const val MANIFEST_TIMEOUT_MS = 120_000L
+
 /**
- * Single entry point the ViewModels talk to. Keeps TDLib details out of the UI layer
- * and keeps the local Room index in sync with what's actually in the channel.
+ * Channel messages carry only an opaque id in their caption (#id:<uuid>).
+ * Names, folders and trash state live in one encrypted manifest message (#manifest),
+ * so Telegram never sees real names or folder paths.
  *
- * Folders aren't a real Telegram concept — a folder "exists" because a small text
- * message tagged #folderdef:<path> was sent to the channel. Files carry their own
- * folder in a #folder:<path> caption tag (see buildCaption). Both are re-derived
- * from the channel's message history on every refresh, so the channel stays the
- * single source of truth and local Room tables are just a cache.
- *
- * "Deleting" a file actually moves it into [TRASH_PATH] (re-tagging the caption) —
- * the message isn't really removed from Telegram until [permanentlyDeleteFile] is
- * called, which lets the user restore from Trash.
+ * Every change writes a new manifest first, reads it back, and only then deletes the old one.
  */
 class DriveRepository(
     private val telegram: TelegramClient,
@@ -40,6 +46,9 @@ class DriveRepository(
     /** App cache dir for temporary encrypted and decrypted copies. */
     private val workDir: File
 ) {
+    private val mutex = Mutex()
+    private var cachedManifest: Manifest? = null
+    private var cachedManifestMessageId: Long = 0L
 
     fun observeFolder(folderPath: String): Flow<List<DriveFileEntity>> =
         fileDao.observeFolder(folderPath)
@@ -47,10 +56,17 @@ class DriveRepository(
     fun observeSubFolders(parentPath: String): Flow<List<String>> =
         folderDao.observeChildren(parentPath).map { list -> list.map { it.name } }
 
-    /** Encrypts the file locally, then uploads only the ciphertext. The wrapped file key is inside the file header. */
+    // ---- Upload / folders / refresh ----
+
+    /** Encrypts locally, uploads only the ciphertext, then records the file in the manifest. */
     suspend fun uploadFile(localFile: File, folderPath: String): Int {
-        val chatId = telegram.storageChatId.value ?: error("Storage channel not ready yet")
-        val key = masterKeyProvider() ?: error("Recovery setup is not finished")
+        val chatId = chatIdOrThrow()
+        val key = keyOrThrow()
+        val id = UUID.randomUUID().toString()
+        val name = localFile.name
+        val size = localFile.length()
+        val mime = mimeTypeOf(name)
+
         removeStaleUploads()
         val encrypted = File(workDir, "upload_${System.nanoTime()}.enc")
         try {
@@ -63,45 +79,48 @@ class DriveRepository(
             key.fill(0)
             localFile.delete() // plaintext copy is no longer needed
         }
-        // The ciphertext copy is kept until TDLib finishes reading it; old copies are removed later.
-        // The real file name goes in the caption (#name), so the stored name is the original one.
-        return telegram.uploadFile(
-            chatId,
-            encrypted.absolutePath,
-            buildCaption(folderPath, localFile.name, null)
-        )
-    }
 
-    private fun removeStaleUploads() {
-        val cutoff = System.currentTimeMillis() - 30 * 60_000L
-        workDir.listFiles { f -> f.name.startsWith("upload_") && f.name.endsWith(".enc") }
-            ?.filter { it.lastModified() < cutoff }
-            ?.forEach { it.delete() }
+        val fileId = telegram.uploadFile(chatId, encrypted.absolutePath, "$ID_TAG$id")
+        mutate { m -> m.add(ManifestEntry(id, name, folderPath, size, mime, null, nowSec())) }
+        return fileId
     }
 
     suspend fun createFolder(parentPath: String, name: String) {
-        val chatId = telegram.storageChatId.value ?: error("Storage channel not ready yet")
         val childPath = joinPath(parentPath, name)
-        telegram.sendTextMessage(chatId, "$FOLDER_TAG$childPath")
+        mutate { it.addFolder(childPath) }
         refreshFolder(parentPath)
     }
 
-    /** Refreshes both the files AND the sub-folders visible directly inside [folderPath]. */
+    /** Rebuilds the local cache for [folderPath] (files and direct sub-folders) from the manifest. */
     suspend fun refreshFolder(folderPath: String) {
         val chatId = telegram.storageChatId.value ?: return
-        val messages = telegram.listMessages(chatId)
+        val messages = allMessages()
+        val manifest = loadManifest(messages)
+        val byId = fileMessagesById(messages)
 
-        val fileEntities = messages.mapNotNull { it.toDriveFileEntityOrNull(folderPath) }
-        fileDao.replaceFolder(folderPath, fileEntities)
+        val entries = if (folderPath == TRASH_PATH) manifest.trashed() else manifest.entriesIn(folderPath)
+        val files = entries.mapNotNull { e -> byId[e.id]?.toEntity(e, chatId) }
+        fileDao.replaceFolder(folderPath, files)
 
-        val folderEntities = messages.mapNotNull { it.toDriveFolderEntityOrNull(folderPath) }
-            .distinctBy { it.path }
-        folderDao.replaceChildren(folderPath, folderEntities)
+        val folders = manifest.folders
+            .filter { parentOf(it) == folderPath }
+            .map { path ->
+                DriveFolderEntity(
+                    messageId = stableFolderKey(path),
+                    chatId = chatId,
+                    path = path,
+                    parentPath = folderPath,
+                    name = path.trimEnd('/').substringAfterLast('/')
+                )
+            }
+        folderDao.replaceChildren(folderPath, folders)
     }
+
+    // ---- Download ----
 
     /** Downloads the ciphertext, decrypts it into the app cache, and returns the plaintext file. */
     suspend fun downloadFile(entity: DriveFileEntity): File {
-        val key = masterKeyProvider() ?: error("Recovery setup is not finished")
+        val key = keyOrThrow()
         val encryptedPath = telegram.downloadFileSync(entity.telegramFileId)
         val outDir = File(workDir, "decrypted").apply { mkdirs() }
         outDir.listFiles()?.forEach { it.delete() } // keep only one decrypted copy at a time
@@ -121,71 +140,67 @@ class DriveRepository(
         return target
     }
 
-    /** Soft-delete: moves the message into the Trash folder instead of actually removing it. */
+    // ---- File operations (all change the manifest, not the channel captions) ----
+
+    /** Soft delete: the entry moves to Trash, remembering where it came from. */
     suspend fun deleteFile(entity: DriveFileEntity) {
-        val caption = buildCaption(TRASH_PATH, customNameOrNull(entity), entity.folderPath)
-        telegram.editCaption(entity.chatId, entity.messageId, caption)
-        fileDao.delete(entity.messageId) // optimistic — vanishes from current folder right away
+        mutate { m -> m.update(entity.manifestId) { it.copy(folder = TRASH_PATH, trashedFrom = it.folder) } }
+        fileDao.delete(entity.messageId)
     }
 
     suspend fun restoreFile(entity: DriveFileEntity) {
-        val restoreTo = entity.trashedFromPath ?: "/"
-        telegram.editCaption(entity.chatId, entity.messageId, buildCaption(restoreTo, customNameOrNull(entity), null))
-        fileDao.delete(entity.messageId) // vanishes from the Trash view right away
+        mutate { m -> m.update(entity.manifestId) { it.copy(folder = it.trashedFrom ?: "/", trashedFrom = null) } }
+        fileDao.delete(entity.messageId)
     }
 
-    /** Really deletes the message from Telegram — no going back. */
+    /** Really deletes the message from Telegram, then removes its manifest entry. */
     suspend fun permanentlyDeleteFile(entity: DriveFileEntity) {
         telegram.deleteMessage(entity.chatId, entity.messageId)
+        mutate { it.remove(entity.manifestId) }
         fileDao.delete(entity.messageId)
     }
 
     suspend fun emptyTrash() {
         val chatId = telegram.storageChatId.value ?: return
-        val messages = telegram.listMessages(chatId)
-        val trashed = messages.mapNotNull { it.toDriveFileEntityOrNull(TRASH_PATH) }
-        trashed.forEach { telegram.deleteMessage(it.chatId, it.messageId) }
+        val messages = allMessages()
+        val byId = fileMessagesById(messages)
+        val trashed = mutex.withLock { loadManifest(messages).trashed() }
+        trashed.forEach { e -> byId[e.id]?.let { telegram.deleteMessage(chatId, it.id) } }
+        mutate { m -> trashed.fold(m) { acc, e -> acc.remove(e.id) } }
         fileDao.clearFolder(TRASH_PATH)
     }
 
-    private fun customNameOrNull(entity: DriveFileEntity): String? =
-        entity.fileName.takeIf { true } // name is always carried forward as-is; see buildCaption
-
     suspend fun renameFile(entity: DriveFileEntity, newName: String) {
-        telegram.editCaption(entity.chatId, entity.messageId, buildCaption(entity.folderPath, newName, entity.trashedFromPath))
-        fileDao.upsert(entity.copy(fileName = newName)) // optimistic UI update
+        mutate { m -> m.update(entity.manifestId) { it.copy(name = newName) } }
+        fileDao.upsert(entity.copy(fileName = newName))
     }
 
-    /** Sends a fresh message pointing at the same remote file — no re-upload. */
+    /** Sends a new message that points at the same encrypted document, then lists it in the destination. */
     suspend fun copyFile(entity: DriveFileEntity, destFolderPath: String) {
-        telegram.copyDocument(entity.chatId, entity.remoteFileId, buildCaption(destFolderPath, null, null))
+        val newId = UUID.randomUUID().toString()
+        telegram.copyDocument(entity.chatId, entity.remoteFileId, "$ID_TAG$newId")
+        mutate { m ->
+            m.add(ManifestEntry(newId, entity.fileName, destFolderPath, entity.sizeBytes, entity.mimeType, null, nowSec()))
+        }
         refreshFolder(destFolderPath)
     }
 
-    /** A "move" is just re-tagging which folder the same message belongs to. */
+    /** A move only changes the folder in the manifest. The Telegram message stays as it is. */
     suspend fun moveFile(entity: DriveFileEntity, destFolderPath: String) {
-        telegram.editCaption(entity.chatId, entity.messageId, buildCaption(destFolderPath, null, null))
-        fileDao.delete(entity.messageId) // optimistic — vanishes from the old folder's list right away
+        mutate { m -> m.update(entity.manifestId) { it.copy(folder = destFolderPath, trashedFrom = null) } }
+        fileDao.delete(entity.messageId)
         refreshFolder(destFolderPath)
     }
 
     suspend fun getShareLink(entity: DriveFileEntity): String =
         telegram.getMessageLink(entity.chatId, entity.messageId)
 
-    /** Sums the size of every file across the whole channel (all folders), paging through full history. */
+    /** Sums the size of every document in the channel (includes the small manifest). */
     suspend fun getTotalStorageBytes(): Long {
-        val chatId = telegram.storageChatId.value ?: return 0L
         var total = 0L
-        var fromId = 0L
-        while (true) {
-            val page = telegram.listMessages(chatId, fromMessageId = fromId, limit = 100)
-            if (page.isEmpty()) break
-            for (m in page) {
-                val doc = (m.content as? TdApi.MessageDocument)?.document
-                if (doc != null) total += doc.document.size.toLong()
-            }
-            fromId = page.last().id
-            if (page.size < 100) break
+        for (m in allMessages()) {
+            val doc = (m.content as? TdApi.MessageDocument)?.document
+            if (doc != null) total += doc.document.size.toLong()
         }
         return total
     }
@@ -194,23 +209,21 @@ class DriveRepository(
 
     suspend fun logOut() {
         telegram.logOut()
+        cachedManifest = null
+        cachedManifestMessageId = 0L
         fileDao.clearAll()
         folderDao.clearAll()
     }
 
-    /** Fetches every file across the whole channel (all folders) — used for global search. */
+    /** Every file that is not in Trash, for global search. */
     suspend fun getAllFiles(): List<DriveFileEntity> {
         val chatId = telegram.storageChatId.value ?: return emptyList()
-        val all = mutableListOf<DriveFileEntity>()
-        var fromId = 0L
-        while (true) {
-            val page = telegram.listMessages(chatId, fromMessageId = fromId, limit = 100)
-            if (page.isEmpty()) break
-            all += page.mapNotNull { it.toDriveFileEntity() }
-            fromId = page.last().id
-            if (page.size < 100) break
-        }
-        return all
+        val messages = allMessages()
+        val byId = fileMessagesById(messages)
+        val manifest = loadManifest(messages)
+        return manifest.entries
+            .filter { it.folder != TRASH_PATH }
+            .mapNotNull { e -> byId[e.id]?.toEntity(e, chatId) }
     }
 
     // ---- Path helpers ----
@@ -224,58 +237,145 @@ class DriveRepository(
         return if (idx <= 0) "/" else trimmed.substring(0, idx)
     }
 
-    // ---- Parsing message history into files / folders ----
+    // ---- Manifest: load, save, mutate ----
 
-    private fun buildCaption(folderPath: String, customName: String?, trashedFrom: String?): String {
-        val lines = mutableListOf("#folder:$folderPath")
-        if (customName != null) lines += "#name:$customName"
-        if (trashedFrom != null) lines += "#trashedFrom:$trashedFrom"
-        return lines.joinToString("\n")
+    /** Applies one change to the manifest, saves it safely, and never runs two changes at once. */
+    private suspend fun mutate(change: (Manifest) -> Manifest) = mutex.withLock {
+        val current = loadManifest()
+        saveManifest(change(current).touched(nowSec()))
     }
 
-    private fun TdApi.Message.toDriveFileEntityOrNull(expectedFolder: String): DriveFileEntity? {
-        val entity = toDriveFileEntity() ?: return null
-        return entity.takeIf { it.folderPath == expectedFolder }
+    private suspend fun loadManifest(messages: List<TdApi.Message>? = null): Manifest {
+        val all = messages ?: allMessages()
+        val latest = all.filter { it.id > 0 && isManifest(it) }.maxByOrNull { it.id }
+            ?: return Manifest(updatedAtEpochSec = nowSec())
+        cachedManifest?.let { if (cachedManifestMessageId == latest.id) return it }
+        val m = readManifest(latest)
+        cachedManifest = m
+        cachedManifestMessageId = latest.id
+        return m
     }
 
-    private fun TdApi.Message.toDriveFileEntity(): DriveFileEntity? {
+    private suspend fun saveManifest(manifest: Manifest) {
+        val chatId = chatIdOrThrow()
+        val key = keyOrThrow()
+        val tmp = File(workDir, "manifest_${System.nanoTime()}.enc")
+        val before = allMessages().filter { it.id > 0 && isManifest(it) }.maxOfOrNull { it.id } ?: 0L
+        try {
+            tmp.writeBytes(ManifestCodec.seal(manifest, key))
+            val fileId = telegram.uploadFile(chatId, tmp.absolutePath, MANIFEST_TAG)
+            val finished = withTimeoutOrNull(MANIFEST_TIMEOUT_MS) {
+                telegram.fileProgress.map { it[fileId] }.filterNotNull().first { it.completed }
+            }
+            check(finished != null) { "Manifest upload did not finish" }
+
+            val messages = allMessages()
+            val newest = messages.filter { it.id > 0 && isManifest(it) }.maxByOrNull { it.id }
+                ?: error("Manifest not found after upload")
+            val readBack = readManifest(newest)
+            check(readBack.updatedAtEpochSec == manifest.updatedAtEpochSec) { "Manifest read-back mismatch" }
+
+            // Only now that the new copy is verified, remove the older manifests.
+            messages.filter { it.id > 0 && isManifest(it) && it.id != newest.id }
+                .forEach { telegram.deleteMessage(chatId, it.id) }
+            cachedManifest = readBack
+            cachedManifestMessageId = newest.id
+        } catch (e: Exception) {
+            // Remove any half-written new manifest, so the last good one stays the latest.
+            runCatching {
+                allMessages().filter { it.id > 0 && isManifest(it) && it.id > before }
+                    .forEach { telegram.deleteMessage(chatId, it.id) }
+            }
+            throw e
+        } finally {
+            tmp.delete()
+            key.fill(0)
+        }
+    }
+
+    private suspend fun readManifest(msg: TdApi.Message): Manifest {
+        val key = keyOrThrow()
+        try {
+            val doc = (msg.content as TdApi.MessageDocument).document
+            val path = telegram.downloadFileSync(doc.document.id)
+            return ManifestCodec.open(File(path).readBytes(), key)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    // ---- Channel helpers ----
+
+    /** Pages through the whole channel history. */
+    private suspend fun allMessages(): List<TdApi.Message> {
+        val chatId = telegram.storageChatId.value ?: return emptyList()
+        val out = mutableListOf<TdApi.Message>()
+        var fromId = 0L
+        while (true) {
+            val page = telegram.listMessages(chatId, fromMessageId = fromId, limit = 100)
+            if (page.isEmpty()) break
+            out += page
+            fromId = page.last().id
+            if (page.size < 100) break
+        }
+        return out
+    }
+
+    private fun fileMessagesById(messages: List<TdApi.Message>): Map<String, TdApi.Message> =
+        messages.asSequence()
+            .filter { it.id > 0 && !isManifest(it) }
+            .mapNotNull { m -> captionId(m)?.let { it to m } }
+            .toMap()
+
+    private fun captionOf(m: TdApi.Message): String =
+        (m.content as? TdApi.MessageDocument)?.caption?.text.orEmpty()
+
+    private fun isManifest(m: TdApi.Message): Boolean = captionOf(m).startsWith(MANIFEST_TAG)
+
+    private fun captionId(m: TdApi.Message): String? =
+        captionOf(m).lines()
+            .firstOrNull { it.startsWith(ID_TAG) }
+            ?.removePrefix(ID_TAG)?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun TdApi.Message.toEntity(entry: ManifestEntry, chatId: Long): DriveFileEntity? {
         val doc = (content as? TdApi.MessageDocument)?.document ?: return null
-        val captionLines = (content as TdApi.MessageDocument).caption?.text.orEmpty().lines()
-        val folder = captionLines.firstOrNull { it.startsWith("#folder:") }
-            ?.removePrefix("#folder:") ?: "/"
-        val customName = captionLines.firstOrNull { it.startsWith("#name:") }?.removePrefix("#name:")
-        val trashedFrom = captionLines.firstOrNull { it.startsWith("#trashedFrom:") }?.removePrefix("#trashedFrom:")
-        val thumbnailBase64 = runCatching {
+        val thumbnail = runCatching {
             doc.minithumbnail?.data?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
         }.getOrNull()
         return DriveFileEntity(
             messageId = id,
             chatId = chatId,
-            fileName = customName ?: doc.fileName,
-            folderPath = folder,
-            sizeBytes = doc.document.size.toLong(),
-            mimeType = doc.mimeType,
+            fileName = entry.name,
+            folderPath = entry.folder,
+            sizeBytes = entry.sizeBytes,
+            mimeType = entry.mimeType,
             telegramFileId = doc.document.id,
             remoteFileId = doc.document.remote.id,
-            thumbnailBase64 = thumbnailBase64,
-            trashedFromPath = trashedFrom,
-            uploadedAtEpochSec = date.toLong()
+            thumbnailBase64 = thumbnail,
+            trashedFromPath = entry.trashedFrom,
+            uploadedAtEpochSec = entry.createdAtEpochSec,
+            manifestId = entry.id
         )
     }
 
-    /** Recognizes a #folderdef:<path> marker message and returns it only if it's a DIRECT child of [expectedParent]. */
-    private fun TdApi.Message.toDriveFolderEntityOrNull(expectedParent: String): DriveFolderEntity? {
-        val text = (content as? TdApi.MessageText)?.text?.text ?: return null
-        if (!text.startsWith(FOLDER_TAG)) return null
-        val path = text.removePrefix(FOLDER_TAG).trim()
-        if (parentOf(path) != expectedParent) return null
-        val name = path.trimEnd('/').substringAfterLast('/')
-        return DriveFolderEntity(
-            messageId = id,
-            chatId = chatId,
-            path = path,
-            parentPath = expectedParent,
-            name = name
-        )
+    private fun chatIdOrThrow(): Long =
+        telegram.storageChatId.value ?: error("Storage channel not ready yet")
+
+    private fun keyOrThrow(): ByteArray =
+        masterKeyProvider() ?: error("Recovery setup is not finished")
+
+    private fun removeStaleUploads() {
+        val cutoff = System.currentTimeMillis() - 30 * 60_000L
+        workDir.listFiles { f -> f.name.startsWith("upload_") && f.name.endsWith(".enc") }
+            ?.filter { it.lastModified() < cutoff }
+            ?.forEach { it.delete() }
     }
+
+    private fun mimeTypeOf(name: String): String? =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+
+    private fun stableFolderKey(path: String): Long =
+        -(path.hashCode().toLong() and 0x7fffffffL) - 1L
+
+    private fun nowSec(): Long = System.currentTimeMillis() / 1000
 }

@@ -16,5 +16,6 @@ data class DriveFileEntity(
     val remoteFileId: String,  // Telegram remote file id — কপি করার সময় re-upload ছাড়াই পুনরায় পাঠাতে ব্যবহার হয়
     val thumbnailBase64: String?, // ছোট প্রিভিউ ইমেজ (Telegram-এর minithumbnail), গ্রিড ভিউতে দ্রুত দেখানোর জন্য
     val trashedFromPath: String?, // ট্র্যাশে থাকলে আসল ফোল্ডার — রিস্টোর করার সময় লাগবে
-    val uploadedAtEpochSec: Long
+    val uploadedAtEpochSec: Long,
+    val manifestId: String = "" // id inside the encrypted manifest
 )

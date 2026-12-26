@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // api_id/api_hash কখনো সোর্স কোডে hardcode হয় না। দুটো উৎস থেকে আসতে পারে:
@@ -83,6 +84,8 @@ dependencies {
 
     implementation("org.bitcoinj:bitcoinj-core:0.16.3")
     testImplementation("junit:junit:4.13.2")
+    
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
     // TDLib: NOT on Maven. Either:
     //   (a) implementation(files("libs/tdlib.jar"))  // if you build TdApi.java yourself into a jar
