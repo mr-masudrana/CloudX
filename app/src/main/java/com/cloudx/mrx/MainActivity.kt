@@ -33,6 +33,12 @@ import com.cloudx.mrx.crypto.KeyVault
 import com.cloudx.mrx.crypto.MasterKey
 import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
+import com.cloudx.mrx.ui.screens.RestorePhraseScreen
+import com.cloudx.mrx.crypto.MasterKey
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,6 +126,21 @@ class MainActivity : ComponentActivity() {
             val keyVault = remember { KeyVault(applicationContext) }
             var recoveryDone by remember {
                 mutableStateOf(setupStore.isRecoveryDone(app.accountStore.activeAccountId()))
+            }
+            // null = still checking; true = channel already has data; false = fresh account
+            var existingData by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(authState, recoveryDone) {
+                if (authState == AuthState.Ready && !recoveryDone && existingData == null) {
+                    existingData = runCatching {
+                        val id = app.telegramClient.findExistingStorageChannel()
+                        if (id != null) {
+                            app.telegramClient.adoptStorageChannel(id)
+                            repository.hasManifest()
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                }
             }
             var showTrashScreen by remember { mutableStateOf(false) }
             val trashFiles by viewModel.trashFiles.collectAsState()
@@ -245,34 +266,76 @@ class MainActivity : ComponentActivity() {
                     }
                     "setup" -> {
                         BackHandler { } // no back-out during setup
-                        RecoveryPhraseScreen(
-                            onConfirmed = { words ->
-                                lifecycleScope.launch {
-                                    val accountId = app.accountStore.activeAccountId()
-                                    val saved = runCatching {
-                                        withContext(Dispatchers.Default) {
-                                            val key = MasterKey.fromPhrase(words)
-                                            try {
-                                                keyVault.save(accountId, key)
-                                            } finally {
-                                                key.fill(0)
+                        when (existingData) {
+                            null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("অ্যাকাউন্ট যাচাই হচ্ছে…")
+                            }
+                            true -> RestorePhraseScreen(
+                                verify = { words ->
+                                    val key = MasterKey.fromPhrase(words)
+                                    try {
+                                        repository.manifestOpensWith(key)
+                                    } finally {
+                                        key.fill(0)
+                                    }
+                                },
+                                onRestored = { words ->
+                                    lifecycleScope.launch {
+                                        val accountId = app.accountStore.activeAccountId()
+                                        val saved = runCatching {
+                                            withContext(Dispatchers.Default) {
+                                                val key = MasterKey.fromPhrase(words)
+                                                try {
+                                                    keyVault.save(accountId, key)
+                                                } finally {
+                                                    key.fill(0)
+                                                }
                                             }
                                         }
+                                        if (saved.isFailure) {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "নিরাপত্তা কী সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            return@launch
+                                        }
+                                        setupStore.markRecoveryDone(accountId)
+                                        recoveryDone = true
+                                        viewModel.refresh()
                                     }
-                                    if (saved.isFailure) {
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "নিরাপত্তা কী সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                        return@launch
-                                    }
-                                    setupStore.markRecoveryDone(accountId)
-                                    recoveryDone = true
-                                    app.telegramClient.findOrCreateStorageChannel()
                                 }
-                            }
-                        )
+                            )
+                            false -> RecoveryPhraseScreen(
+                                onConfirmed = { words ->
+                                    lifecycleScope.launch {
+                                        val accountId = app.accountStore.activeAccountId()
+                                        val saved = runCatching {
+                                            withContext(Dispatchers.Default) {
+                                                val key = MasterKey.fromPhrase(words)
+                                                try {
+                                                    keyVault.save(accountId, key)
+                                                } finally {
+                                                    key.fill(0)
+                                                }
+                                            }
+                                        }
+                                        if (saved.isFailure) {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "নিরাপত্তা কী সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            return@launch
+                                        }
+                                        setupStore.markRecoveryDone(accountId)
+                                        recoveryDone = true
+                                        app.telegramClient.findOrCreateStorageChannel()
+                                        viewModel.refresh()
+                                    }
+                                }
+                            )
+                        }
                     }
                     "files" -> FileListScreen(
                         currentPath = currentPath,

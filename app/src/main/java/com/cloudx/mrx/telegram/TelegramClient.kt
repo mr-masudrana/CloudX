@@ -161,6 +161,12 @@ class TelegramClient(private val appContext: Context, private val accountId: Str
 
     // ---- Storage channel management ----
 
+    /** Uses an existing channel found during restore, without creating a new one. */
+    fun adoptStorageChannel(chatId: Long) {
+        _storageChatId.value = chatId
+    }
+
+
     suspend fun findOrCreateStorageChannel() {
         // In a real app: first check Room/DataStore for a cached chatId, and verify with
         // TdApi.GetChat before falling back to search/create. Simplified here.
@@ -169,7 +175,7 @@ class TelegramClient(private val appContext: Context, private val accountId: Str
         _storageChatId.value = chatId
     }
 
-    private suspend fun findExistingStorageChannel(): Long? {
+    suspend fun findExistingStorageChannel(): Long? {
         val chats = send(TdApi.GetChats().apply { limit = 100 })
         for (id in chats.chatIds) {
             val chat = send(TdApi.GetChat(id))

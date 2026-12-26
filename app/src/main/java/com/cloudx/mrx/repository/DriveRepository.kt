@@ -94,6 +94,7 @@ class DriveRepository(
     /** Rebuilds the local cache for [folderPath] (files and direct sub-folders) from the manifest. */
     suspend fun refreshFolder(folderPath: String) {
         val chatId = telegram.storageChatId.value ?: return
+        if (masterKeyProvider() == null) return // not set up on this device yet
         val messages = allMessages()
         val manifest = loadManifest(messages)
         val byId = fileMessagesById(messages)
@@ -206,6 +207,23 @@ class DriveRepository(
             if (doc != null) total += doc.document.size.toLong()
         }
         return total
+    }
+
+    /** True if the channel already holds an encrypted manifest, i.e. there is existing data. */
+    suspend fun hasManifest(): Boolean = allMessages().any { it.id > 0 && isManifest(it) }
+
+    /** Checks that [key] opens the latest manifest. Changes nothing. */
+    suspend fun manifestOpensWith(key: ByteArray): Boolean {
+        val latest = allMessages().filter { it.id > 0 && isManifest(it) }.maxByOrNull { it.id }
+            ?: return false
+        return try {
+            val doc = (latest.content as TdApi.MessageDocument).document
+            val path = telegram.downloadFileSync(doc.document.id)
+            ManifestCodec.open(File(path).readBytes(), key)
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     suspend fun getMe() = telegram.getMe()
