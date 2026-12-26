@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -343,8 +344,10 @@ class MainActivity : ComponentActivity() {
     private fun copyAndUpload(uris: List<Uri>, viewModel: DriveViewModel) {
         val files = uris.mapNotNull { uri ->
             runCatching {
-                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "upload_${System.currentTimeMillis()}"
-                val target = File(cacheDir, "${System.currentTimeMillis()}_$name")
+                val name = displayNameOf(uri) ?: "upload_${System.currentTimeMillis()}"
+                // Own folder per pick, so the cached file keeps its real name without a timestamp prefix.
+                val dir = File(cacheDir, "pick_${System.nanoTime()}").apply { mkdirs() }
+                val target = File(dir, name)
                 contentResolver.openInputStream(uri)?.use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
@@ -353,6 +356,12 @@ class MainActivity : ComponentActivity() {
         }
         viewModel.upload(files)
     }
+
+    /** The file name the picker shows (e.g. "photo.jpg"), not the raw content:// path segment. */
+    private fun displayNameOf(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }?.replace('/', '_')?.takeIf { it.isNotBlank() }
 
     private fun openWithSystemApp(file: File) {
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
