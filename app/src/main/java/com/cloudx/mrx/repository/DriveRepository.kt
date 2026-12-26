@@ -165,7 +165,10 @@ class DriveRepository(
         val messages = allMessages()
         val byId = fileMessagesById(messages)
         val trashed = mutex.withLock { loadManifest(messages).trashed() }
-        trashed.forEach { e -> byId[e.id]?.let { telegram.deleteMessage(chatId, it.id) } }
+        for (e in trashed) {
+            val msg = byId[e.id] ?: continue
+            telegram.deleteMessage(chatId, msg.id)
+        }
         mutate { m -> trashed.fold(m) { acc, e -> acc.remove(e.id) } }
         fileDao.clearFolder(TRASH_PATH)
     }
@@ -249,7 +252,8 @@ class DriveRepository(
         val all = messages ?: allMessages()
         val latest = all.filter { it.id > 0 && isManifest(it) }.maxByOrNull { it.id }
             ?: return Manifest(updatedAtEpochSec = nowSec())
-        cachedManifest?.let { if (cachedManifestMessageId == latest.id) return it }
+        val cached = cachedManifest
+        if (cached != null && cachedManifestMessageId == latest.id) return cached
         val m = readManifest(latest)
         cachedManifest = m
         cachedManifestMessageId = latest.id
