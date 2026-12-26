@@ -9,7 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.animateItemPlacement
+import com.cloudx.mrx.ui.SortOption
+import com.cloudx.mrx.ui.FileTypeFilter
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -583,6 +584,7 @@ private fun FileRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderGridCell(name: String, onClick: () -> Unit) {
     Column(
