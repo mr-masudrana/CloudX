@@ -44,6 +44,9 @@ jobs:
             }
           done
 
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace
+        
       - name: Build Debug APK
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
