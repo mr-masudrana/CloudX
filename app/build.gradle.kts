@@ -81,6 +81,9 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
+    implementation("io.github.novacrypto:BIP39:2019.01.27")
+    testImplementation("junit:junit:4.13.2")
+
     // TDLib: NOT on Maven. Either:
     //   (a) implementation(files("libs/tdlib.jar"))  // if you build TdApi.java yourself into a jar
     //   (b) or put TdApi.kt/java sources directly under src/main/java (see README)
