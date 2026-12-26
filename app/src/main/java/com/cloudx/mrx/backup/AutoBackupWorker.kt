@@ -10,7 +10,6 @@ import com.cloudx.mrx.data.AppDatabase
 import com.cloudx.mrx.data.BackedUpMediaEntity
 import com.cloudx.mrx.repository.DriveRepository
 import com.cloudx.mrx.crypto.KeyVault
-import com.cloudx.mrx.TelegramDriveApp
 import com.cloudx.mrx.telegram.AuthState
 import kotlinx.coroutines.flow.first
 import java.io.File
