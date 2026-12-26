@@ -1,3 +1,4 @@
+
 name: CloudX Android Debug APK
 
 on:
@@ -5,9 +6,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,8 +31,15 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses
+
       - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
       - name: Verify TDLib native libraries
         run: |
@@ -42,7 +54,10 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
-        run: gradle :app:assembleDebug -PtgApiId="${TG_API_ID:-0}" -PtgApiHash="${TG_API_HASH:-}"
+        run: |
+          gradle :app:assembleDebug \
+            -PtgApiId="${TG_API_ID:-0}" \
+            -PtgApiHash="${TG_API_HASH:-}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
