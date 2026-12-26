@@ -9,6 +9,8 @@ import com.cloudx.mrx.TelegramDriveApp
 import com.cloudx.mrx.data.AppDatabase
 import com.cloudx.mrx.data.BackedUpMediaEntity
 import com.cloudx.mrx.repository.DriveRepository
+import com.cloudx.mrx.crypto.KeyVault
+import com.cloudx.mrx.TelegramDriveApp
 import com.cloudx.mrx.telegram.AuthState
 import kotlinx.coroutines.flow.first
 import java.io.File
@@ -30,7 +32,17 @@ class AutoBackupWorker(appContext: Context, params: WorkerParameters) : Coroutin
         if (telegram.storageChatId.first() == null) return Result.retry()
 
         val db = AppDatabase.get(applicationContext)
-        val repository = DriveRepository(telegram, db.driveFileDao(), db.driveFolderDao())
+        val repository = DriveRepository(
+            telegram = telegram,
+            fileDao = db.driveFileDao(),
+            folderDao = db.driveFolderDao(),
+            masterKeyProvider = {
+                KeyVault(applicationContext).load(
+                    (applicationContext as TelegramDriveApp).accountStore.activeAccountId()
+                )
+            },
+            workDir = applicationContext.cacheDir
+        )
         val backedUpDao = db.backedUpMediaDao()
 
         val candidates = queryDcimMedia()

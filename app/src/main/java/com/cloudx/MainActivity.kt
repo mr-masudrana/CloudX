@@ -76,10 +76,13 @@ class MainActivity : ComponentActivity() {
 
         val app = application as TelegramDriveApp
         val db = AppDatabase.get(this)
+        val masterVault = KeyVault(this)
         val repository = DriveRepository(
             telegram = app.telegramClient,
             fileDao = db.driveFileDao(),
-            folderDao = db.driveFolderDao()
+            folderDao = db.driveFolderDao(),
+            masterKeyProvider = { masterVault.load(app.accountStore.activeAccountId()) },
+            workDir = cacheDir
         )
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

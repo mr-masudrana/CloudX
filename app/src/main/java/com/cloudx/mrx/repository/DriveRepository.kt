@@ -5,7 +5,10 @@ import com.cloudx.mrx.data.DriveFileDao
 import com.cloudx.mrx.data.DriveFileEntity
 import com.cloudx.mrx.data.DriveFolderDao
 import com.cloudx.mrx.data.DriveFolderEntity
+import com.cloudx.mrx.crypto.FileCipher
 import com.cloudx.mrx.telegram.TelegramClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.drinkless.tdlib.TdApi
@@ -31,7 +34,11 @@ const val TRASH_PATH = "/.Trash"
 class DriveRepository(
     private val telegram: TelegramClient,
     private val fileDao: DriveFileDao,
-    private val folderDao: DriveFolderDao
+    private val folderDao: DriveFolderDao,
+    /** Returns the active account's master key, or null if recovery setup is not finished. */
+    private val masterKeyProvider: () -> ByteArray?,
+    /** App cache dir for temporary encrypted and decrypted copies. */
+    private val workDir: File
 ) {
 
     fun observeFolder(folderPath: String): Flow<List<DriveFileEntity>> =
@@ -40,9 +47,36 @@ class DriveRepository(
     fun observeSubFolders(parentPath: String): Flow<List<String>> =
         folderDao.observeChildren(parentPath).map { list -> list.map { it.name } }
 
+    /** Encrypts the file locally, then uploads only the ciphertext. The wrapped file key is inside the file header. */
     suspend fun uploadFile(localFile: File, folderPath: String): Int {
         val chatId = telegram.storageChatId.value ?: error("Storage channel not ready yet")
-        return telegram.uploadFile(chatId, localFile.absolutePath, buildCaption(folderPath, null, null))
+        val key = masterKeyProvider() ?: error("Recovery setup is not finished")
+        removeStaleUploads()
+        val encrypted = File(workDir, "upload_${System.nanoTime()}.enc")
+        try {
+            withContext(Dispatchers.IO) {
+                localFile.inputStream().use { input ->
+                    encrypted.outputStream().use { output -> FileCipher.encrypt(input, output, key) }
+                }
+            }
+        } finally {
+            key.fill(0)
+            localFile.delete() // plaintext copy is no longer needed
+        }
+        // The ciphertext copy is kept until TDLib finishes reading it; old copies are removed later.
+        // The real file name goes in the caption (#name), so the stored name is the original one.
+        return telegram.uploadFile(
+            chatId,
+            encrypted.absolutePath,
+            buildCaption(folderPath, localFile.name, null)
+        )
+    }
+
+    private fun removeStaleUploads() {
+        val cutoff = System.currentTimeMillis() - 30 * 60_000L
+        workDir.listFiles { f -> f.name.startsWith("upload_") && f.name.endsWith(".enc") }
+            ?.filter { it.lastModified() < cutoff }
+            ?.forEach { it.delete() }
     }
 
     suspend fun createFolder(parentPath: String, name: String) {
@@ -65,10 +99,26 @@ class DriveRepository(
         folderDao.replaceChildren(folderPath, folderEntities)
     }
 
-    /** Downloads the file to TDLib's own storage and returns it, ready to open with a FileProvider Uri. */
+    /** Downloads the ciphertext, decrypts it into the app cache, and returns the plaintext file. */
     suspend fun downloadFile(entity: DriveFileEntity): File {
-        val path = telegram.downloadFileSync(entity.telegramFileId)
-        return File(path)
+        val key = masterKeyProvider() ?: error("Recovery setup is not finished")
+        val encryptedPath = telegram.downloadFileSync(entity.telegramFileId)
+        val outDir = File(workDir, "decrypted").apply { mkdirs() }
+        outDir.listFiles()?.forEach { it.delete() } // keep only one decrypted copy at a time
+        val target = File(outDir, entity.fileName.replace('/', '_'))
+        try {
+            withContext(Dispatchers.IO) {
+                File(encryptedPath).inputStream().use { input ->
+                    target.outputStream().use { output -> FileCipher.decrypt(input, output, key) }
+                }
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        } finally {
+            key.fill(0)
+        }
+        return target
     }
 
     /** Soft-delete: moves the message into the Trash folder instead of actually removing it. */
