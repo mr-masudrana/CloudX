@@ -34,7 +34,6 @@ import com.cloudx.mrx.crypto.MasterKey
 import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import com.cloudx.mrx.ui.screens.RestorePhraseScreen
-import com.cloudx.mrx.crypto.MasterKey
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
