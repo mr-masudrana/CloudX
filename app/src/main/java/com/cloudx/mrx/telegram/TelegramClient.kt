@@ -102,7 +102,7 @@ class TelegramClient(private val appContext: Context, private val accountId: Str
             is TdApi.AuthorizationStateWaitPassword -> _authState.value = AuthState.WaitPassword
             is TdApi.AuthorizationStateReady -> {
                 _authState.value = AuthState.Ready
-                scope.launch { findOrCreateStorageChannel() }
+                // Channel is created after the recovery phrase step (see MainActivity).
             }
             is TdApi.AuthorizationStateClosed -> { /* client fully stopped */ }
             else -> { /* logging out, closing, etc. */ }
@@ -161,7 +161,7 @@ class TelegramClient(private val appContext: Context, private val accountId: Str
 
     // ---- Storage channel management ----
 
-    private suspend fun findOrCreateStorageChannel() {
+    suspend fun findOrCreateStorageChannel() {
         // In a real app: first check Room/DataStore for a cached chatId, and verify with
         // TdApi.GetChat before falling back to search/create. Simplified here.
         val existing = findExistingStorageChannel()

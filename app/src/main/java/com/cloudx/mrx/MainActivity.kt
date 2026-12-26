@@ -23,6 +23,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.cloudx.mrx.setup.SetupStore
+import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +108,10 @@ class MainActivity : ComponentActivity() {
             var autoBackupEnabled by remember { mutableStateOf(backupPrefs.isEnabled) }
             var viewingFile by remember { mutableStateOf<Pair<DriveFileEntity, File>?>(null) }
             var showAccountScreen by remember { mutableStateOf(false) }
+            val setupStore = remember { SetupStore(applicationContext) }
+            var recoveryDone by remember {
+                mutableStateOf(setupStore.isRecoveryDone(app.accountStore.activeAccountId()))
+            }
             var showTrashScreen by remember { mutableStateOf(false) }
             val trashFiles by viewModel.trashFiles.collectAsState()
             val accountDisplayName by viewModel.accountDisplayName.collectAsState()
@@ -187,6 +196,7 @@ class MainActivity : ComponentActivity() {
                     showAccountScreen -> "account"
                     showTrashScreen -> "trash"
                     viewingFile != null -> "viewer"
+                    authState == AuthState.Ready && !recoveryDone -> "setup"
                     authState == AuthState.Ready -> "files"
                     else -> "login"
                 },
@@ -222,6 +232,19 @@ class MainActivity : ComponentActivity() {
                             file = file,
                             onClose = { viewingFile = null },
                             onOpenExternally = { openWithSystemApp(file) }
+                        )
+                    }
+                    "setup" -> {
+                        BackHandler { } // no back-out during setup
+                        RecoveryPhraseScreen(
+                            onConfirmed = {
+                                val accountId = app.accountStore.activeAccountId()
+                                setupStore.markRecoveryDone(accountId)
+                                recoveryDone = true
+                                lifecycleScope.launch {
+                                    app.telegramClient.findOrCreateStorageChannel()
+                                }
+                            }
                         )
                     }
                     "files" -> FileListScreen(
