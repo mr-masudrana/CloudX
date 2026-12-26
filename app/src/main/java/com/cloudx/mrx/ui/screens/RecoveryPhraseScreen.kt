@@ -42,7 +42,7 @@ class RecoveryPhraseViewModel : ViewModel() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecoveryPhraseScreen(
-    onConfirmed: () -> Unit,
+    onConfirmed: (List<String>) -> Unit,
     vm: RecoveryPhraseViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -117,7 +117,7 @@ private fun ShowPhrase(words: List<String>, onNext: () -> Unit) {
 private fun ConfirmPhrase(
     words: List<String>,
     positions: List<Int>,
-    onConfirmed: () -> Unit
+    onConfirmed: (List<String>) -> Unit
 ) {
     // Answers are not rememberSaveable, so they are not written to disk.
     val answers = remember(positions) {
@@ -151,7 +151,7 @@ private fun ConfirmPhrase(
     Button(
         onClick = {
             if (RecoveryCheck.matches(words, positions, answers.toList())) {
-                onConfirmed()
+                onConfirmed(words)
             } else {
                 failed = true
             }

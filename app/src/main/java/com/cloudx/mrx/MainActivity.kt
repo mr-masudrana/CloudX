@@ -26,6 +26,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.cloudx.mrx.crypto.KeyVault
+import com.cloudx.mrx.crypto.MasterKey
 import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import androidx.compose.runtime.getValue
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
             var viewingFile by remember { mutableStateOf<Pair<DriveFileEntity, File>?>(null) }
             var showAccountScreen by remember { mutableStateOf(false) }
             val setupStore = remember { SetupStore(applicationContext) }
+            val keyVault = remember { KeyVault(applicationContext) }
             var recoveryDone by remember {
                 mutableStateOf(setupStore.isRecoveryDone(app.accountStore.activeAccountId()))
             }
@@ -237,11 +242,29 @@ class MainActivity : ComponentActivity() {
                     "setup" -> {
                         BackHandler { } // no back-out during setup
                         RecoveryPhraseScreen(
-                            onConfirmed = {
-                                val accountId = app.accountStore.activeAccountId()
-                                setupStore.markRecoveryDone(accountId)
-                                recoveryDone = true
+                            onConfirmed = { words ->
                                 lifecycleScope.launch {
+                                    val accountId = app.accountStore.activeAccountId()
+                                    val saved = runCatching {
+                                        withContext(Dispatchers.Default) {
+                                            val key = MasterKey.fromPhrase(words)
+                                            try {
+                                                keyVault.save(accountId, key)
+                                            } finally {
+                                                key.fill(0)
+                                            }
+                                        }
+                                    }
+                                    if (saved.isFailure) {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "নিরাপত্তা কী সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        return@launch
+                                    }
+                                    setupStore.markRecoveryDone(accountId)
+                                    recoveryDone = true
                                     app.telegramClient.findOrCreateStorageChannel()
                                 }
                             }
