@@ -81,7 +81,9 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    implementation("io.github.novacrypto:BIP39:2019.01.27")
+    implementation("com.github.NovaCrypto:BIP39:0e7fa95f80")
+    implementation("com.github.NovaCrypto:Sha256:57bed72da5")
+    implementation("com.github.NovaCrypto:ToRuntime:c3ae3080eb")
     testImplementation("junit:junit:4.13.2")
 
     // TDLib: NOT on Maven. Either:
