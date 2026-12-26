@@ -1,0 +1,3 @@
+# Copy this file to local.properties and fill in your own Telegram API credentials.
+tg.api.id=YOUR_API_ID
+tg.api.hash=YOUR_API_HASH

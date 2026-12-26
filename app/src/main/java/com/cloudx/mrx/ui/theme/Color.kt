@@ -2,11 +2,11 @@ package com.cloudx.mrx.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val CloudBlue = Color(0xFF1F6FEB)
-val CloudBlueLight = Color(0xFFD6E4FF)
-val CloudBlueDark = Color(0xFFA8C8FF)
-val CloudInk = Color(0xFF0F1A2B)
-val CloudInkDark = Color(0xFFE3ECFA)
-val CloudSurfaceLight = Color(0xFFF7F9FC)
-val CloudSurfaceDark = Color(0xFF0E1420)
-val CloudCardDark = Color(0xFF172133)
+val BrandBlue = Color(0xFF3B82F6)
+val BrandBlueDark = Color(0xFF60A5FA)
+val BrandTeal = Color(0xFF14B8A6)
+
+val LightBackground = Color(0xFFF8FAFC)
+val LightSurface = Color(0xFFFFFFFF)
+val DarkBackground = Color(0xFF0F172A)
+val DarkSurface = Color(0xFF1E293B)

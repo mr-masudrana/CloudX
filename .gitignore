@@ -1,24 +1,10 @@
-# Gradle
-.gradle/
-build/
-*/build/
-local.properties
-
-# IDE
-.idea/
 *.iml
-
-# Android
-*.apk
-*.aab
-*.ap_
-*.dex
-
-# Secrets: never commit these
-*.jks
-*.keystore
-keystore.properties
-secrets.properties
-
-# OS
+.gradle/
+/local.properties
+.idea/
 .DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild/
+.cxx/

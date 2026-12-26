@@ -1,26 +1,43 @@
-# CloudX
+# CloudX — Telegram-backed encrypted storage (migration foundation)
 
-CloudX is a private Android cloud storage app. It uses your own Telegram account as storage, and files are encrypted on your phone before they are uploaded.
+Android application migrated from the user's previously tested TelegramDrive source project.
 
-## Status
+- App name: CloudX
+- Application ID / namespace: `com.cloudx.mrx`
+- Stack: Kotlin, Jetpack Compose, Room, WorkManager, TDLib
+- Build: GitHub Actions (JDK 17, Gradle 8.7, AGP 8.5.2)
 
-Phase 1 (project foundation): Compose and Material 3 theme, five-tab navigation, Home dashboard, placeholder screens, and Debug APK build through GitHub Actions.
+## Important status
 
-Not built yet: Telegram connection, encryption, file storage, backup, and recovery.
+This is a **migration foundation**, not a completed secure-storage release. Existing Telegram login, channel and file workflows have been retained for further verification. Client-side encryption, BIP-39 recovery, encrypted manifest, and complete automatic/manual channel and manifest workflows are not implemented in this migration package yet. Do not store sensitive files until those security features are implemented and audited.
 
-## Technology
+The user's previously uploaded test files are not migrated. CloudX should be initialized with a new storage channel.
 
-- Kotlin, Jetpack Compose, Material 3
-- Navigation Compose
-- Application ID: `com.cloudx.mrx`
-- minSdk 26, targetSdk 35
+## TDLib files
 
-## Build
+`Client.java` and `TdApi.java` were not present in the uploaded source ZIP either, so copy them from your known-working local project along with the four native `.so` files. The native binaries (about 92 MB total) are intentionally not included here. Copy the Java files into `app/src/main/java/org/drinkless/tdlib/`, then copy native files into:
 
-Debug APKs are built by GitHub Actions on every push to `main`. Download the APK from the workflow run's artifacts.
+- `app/src/main/jniLibs/arm64-v8a/libtdjni.so`
+- `app/src/main/jniLibs/armeabi-v7a/libtdjni.so`
+- `app/src/main/jniLibs/x86/libtdjni.so`
+- `app/src/main/jniLibs/x86_64/libtdjni.so`
 
-## Privacy notes
+See `TDlib-COPY-INSTRUCTIONS-BN.md` for Termux commands. The Java API and native binaries must come from a compatible TDLib build/version.
 
-- Files will be encrypted on the device before upload.
-- Telegram private channels are not Telegram Secret Chats. Telegram can still see metadata such as channel activity, timestamps, and file sizes.
-- A recovery phrase alone cannot restore data. Restoring also needs your Telegram account and the storage channel.
+## Telegram API credentials
+
+Create `local.properties` from `local.properties.example` for local builds. Never commit this file.
+
+For GitHub Actions, add repository Actions secrets:
+- `TG_API_ID`
+- `TG_API_HASH`
+
+These are build configuration values, not a way to keep an API hash secret inside a distributed APK; values embedded in `BuildConfig` can be extracted from an APK.
+
+## GitHub Actions
+
+Push to `main` or manually run **CloudX Android Debug APK** from the Actions tab. The workflow verifies all four native libraries before building and uploads `CloudX-Debug-APK`.
+
+## Development environment
+
+The source can be edited with Termux + Acode. Android SDK/Gradle build runs in GitHub Actions; no local Android Studio setup is required.
