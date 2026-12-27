@@ -14,6 +14,9 @@ interface PendingUploadDao {
     @Query("SELECT * FROM pending_uploads ORDER BY createdAtEpochSec ASC")
     suspend fun all(): List<PendingUploadEntity>
 
+    @Query("SELECT * FROM pending_uploads ORDER BY createdAtEpochSec ASC")
+    fun observeAll(): Flow<List<PendingUploadEntity>>
+
     @Query("SELECT COUNT(*) FROM pending_uploads")
     fun observeCount(): Flow<Int>
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -251,13 +252,15 @@ class DriveRepository(
      * Sends one queued, already-encrypted file, then records it in the manifest.
      * Safe to run again: if the message is already in the channel, the upload is skipped.
      */
-    suspend fun pushPendingUpload(item: PendingUploadEntity) {
+    suspend fun pushPendingUpload(item: PendingUploadEntity, onProgress: (Float) -> Unit = {}) {
         val chatId = chatIdOrThrow()
         val alreadySent = allMessages().any { it.id > 0 && captionId(it) == item.uploadId }
         if (!alreadySent) {
             val fileId = telegram.uploadFile(chatId, item.encryptedPath, "$ID_TAG${item.uploadId}")
             val done = withTimeoutOrNull(UPLOAD_TIMEOUT_MS) {
-                telegram.fileProgress.map { it[fileId] }.filterNotNull().first { it.completed }
+                telegram.fileProgress.map { it[fileId] }.filterNotNull()
+                    .onEach { onProgress(it.progress) }
+                    .first { it.completed }
             }
             check(done != null) { "Upload did not finish" }
         }

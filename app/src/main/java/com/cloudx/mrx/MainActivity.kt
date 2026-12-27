@@ -35,6 +35,8 @@ import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import com.cloudx.mrx.ui.screens.RestorePhraseScreen
 import com.cloudx.mrx.sync.UploadQueue
+import com.cloudx.mrx.sync.UploadStatus
+import com.cloudx.mrx.ui.screens.UploadStatusCard
 import com.cloudx.mrx.ui.screens.ManifestHistoryScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -155,6 +157,9 @@ class MainActivity : ComponentActivity() {
             val sortOption by viewModel.sortOption.collectAsState()
             val typeFilter by viewModel.typeFilter.collectAsState()
             val manifestVersions by viewModel.manifestVersions.collectAsState()
+            val pendingFlow = remember { db.pendingUploadDao().observeAll() }
+            val pendingUploads by pendingFlow.collectAsState(initial = emptyList())
+            val uploadState by UploadStatus.state.collectAsState()
 
             val pickFiles = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetMultipleContents()
@@ -349,7 +354,8 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                    "files" -> FileListScreen(
+                    "files" -> Box(Modifier.fillMaxSize()) {
+                    FileListScreen(
                         currentPath = currentPath,
                         subFolders = subFolders,
                         files = files,
@@ -402,6 +408,12 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     )
+                    UploadStatusCard(
+                        pending = pendingUploads,
+                        state = uploadState,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                    }
                     else -> LoginScreen(
                         state = authState,
                         onPhone = viewModel::submitPhone,

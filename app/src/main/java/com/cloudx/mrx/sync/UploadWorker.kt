@@ -9,7 +9,7 @@ import com.cloudx.mrx.data.AppDatabase
 import com.cloudx.mrx.repository.DriveRepository
 import java.io.File
 
-/** Sends queued files one by one. On the first failure it stops and asks WorkManager to retry later. */
+/** Sends queued files one by one and reports progress. On the first failure it stops and asks WorkManager to retry later. */
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -27,15 +27,19 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         )
 
         for (item in dao.all().filter { it.attempts < UploadQueue.MAX_ATTEMPTS }) {
+            UploadStatus.start(item.fileName)
             try {
-                repo.pushPendingUpload(item)
+                repo.pushPendingUpload(item) { UploadStatus.progress(it) }
                 dao.delete(item.uploadId)
                 File(item.encryptedPath).delete()
             } catch (e: Exception) {
                 dao.markFailed(item.uploadId, e.message)
+                UploadStatus.finish()
                 return Result.retry()
             }
+            UploadStatus.finish()
         }
+        UploadStatus.finish()
         return Result.success()
     }
 }
