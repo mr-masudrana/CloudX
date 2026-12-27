@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloudx.mrx.data.DriveFileEntity
 import com.cloudx.mrx.repository.DriveRepository
+import com.cloudx.mrx.manifest.ManifestEvents
+import kotlinx.coroutines.flow.drop
 import com.cloudx.mrx.repository.TRASH_PATH
 import com.cloudx.mrx.telegram.AuthState
 import com.cloudx.mrx.telegram.TelegramClient
@@ -195,6 +197,13 @@ class DriveViewModel(
         }
         viewModelScope.launch {
             currentPath.collect { path -> refresh(path) }
+        }
+        // Any saved change (upload finished, rename, move, copy, delete, new folder) refreshes the lists.
+        viewModelScope.launch {
+            ManifestEvents.version.drop(1).collect {
+                refresh(currentPath.value)
+                refreshTrash()
+            }
         }
     }
 

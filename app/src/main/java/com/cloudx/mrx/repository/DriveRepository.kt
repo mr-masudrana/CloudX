@@ -10,6 +10,7 @@ import com.cloudx.mrx.data.DriveFolderEntity
 import com.cloudx.mrx.manifest.Manifest
 import com.cloudx.mrx.manifest.ManifestCodec
 import com.cloudx.mrx.manifest.ManifestEntry
+import com.cloudx.mrx.manifest.ManifestEvents
 import com.cloudx.mrx.data.PendingUploadEntity
 import com.cloudx.mrx.telegram.TelegramClient
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,7 @@ class DriveRepository(
     // ---- Upload / folders / refresh ----
 
     /** Encrypts locally, uploads only the ciphertext, then records the file in the manifest. */
-    suspend fun uploadFile(localFile: File, folderPath: String): Int {
+    suspend fun uploadFile(localFile: File, folderPath: String, sourceId: String? = null): Int {
         val chatId = chatIdOrThrow()
         val key = keyOrThrow()
         val id = UUID.randomUUID().toString()
@@ -86,7 +87,7 @@ class DriveRepository(
         }
 
         val fileId = telegram.uploadFile(chatId, encrypted.absolutePath, "$ID_TAG$id")
-        mutate { m -> m.add(ManifestEntry(id, name, folderPath, size, mime, null, nowSec())) }
+        mutate { m -> m.add(ManifestEntry(id, name, folderPath, size, mime, null, nowSec(), sourceId)) }
         return fileId
     }
 
@@ -278,6 +279,10 @@ class DriveRepository(
         }
     }
 
+    /** Source ids already stored in the manifest. Lets a reinstalled app skip photos it backed up before. */
+    suspend fun backedUpSourceIds(): Set<String> =
+        loadManifest().entries.mapNotNull { it.sourceId }.toSet()
+
     /** True if the channel already holds an encrypted manifest, i.e. there is existing data. */
     suspend fun hasManifest(): Boolean = allMessages().any { it.id > 0 && isManifest(it) }
 
@@ -373,6 +378,7 @@ class DriveRepository(
                 .forEach { telegram.deleteMessage(chatId, it.id) }
             cachedManifest = readBack
             cachedManifestMessageId = newest.id
+            ManifestEvents.bump()
         } catch (e: Exception) {
             // Remove any half-written new manifest, so the last good one stays the latest.
             runCatching {

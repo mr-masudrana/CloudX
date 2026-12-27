@@ -15,7 +15,9 @@ data class ManifestEntry(
     val sizeBytes: Long,
     val mimeType: String? = null,
     val trashedFrom: String? = null,
-    val createdAtEpochSec: Long
+    val createdAtEpochSec: Long,
+    /** Where the file came from, for example a gallery photo. Used to skip duplicates in auto backup. */
+    val sourceId: String? = null
 )
 
 @Serializable
