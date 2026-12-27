@@ -34,6 +34,7 @@ import com.cloudx.mrx.crypto.MasterKey
 import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import com.cloudx.mrx.ui.screens.RestorePhraseScreen
+import com.cloudx.mrx.sync.UploadQueue
 import com.cloudx.mrx.ui.screens.ManifestHistoryScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -428,7 +429,21 @@ class MainActivity : ComponentActivity() {
                 target
             }.getOrNull()
         }
-        viewModel.upload(files)
+        // Files are encrypted now and sent in the background when the network is available.
+        lifecycleScope.launch {
+            val path = viewModel.currentPath.value
+            var queued = 0
+            for (file in files) {
+                runCatching { UploadQueue.enqueue(applicationContext, file, path) }
+                    .onSuccess { queued++ }
+                    .onFailure {
+                        Toast.makeText(this@MainActivity, "যোগ করা যায়নি: ${file.name}", Toast.LENGTH_LONG).show()
+                    }
+            }
+            if (queued > 0) {
+                Toast.makeText(this@MainActivity, "$queued টি ফাইল আপলোডের সারিতে যোগ হয়েছে", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     /** The file name the picker shows (e.g. "photo.jpg"), not the raw content:// path segment. */

@@ -10,6 +10,7 @@ import com.cloudx.mrx.data.DriveFolderEntity
 import com.cloudx.mrx.manifest.Manifest
 import com.cloudx.mrx.manifest.ManifestCodec
 import com.cloudx.mrx.manifest.ManifestEntry
+import com.cloudx.mrx.data.PendingUploadEntity
 import com.cloudx.mrx.telegram.TelegramClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,7 @@ private const val ID_TAG = "#id:"
 private const val MANIFEST_TIMEOUT_MS = 120_000L
 /** How many manifest versions to keep, so a bad change can be undone. */
 private const val MANIFEST_KEEP_VERSIONS = 5
+private const val UPLOAD_TIMEOUT_MS = 300_000L
 
 /**
  * Channel messages carry only an opaque id in their caption (#id:<uuid>).
@@ -243,6 +245,34 @@ class DriveRepository(
             ?: error("Manifest version not found")
         val old = readManifest(msg)
         saveManifest(old.touched(nowSec()))
+    }
+
+    /**
+     * Sends one queued, already-encrypted file, then records it in the manifest.
+     * Safe to run again: if the message is already in the channel, the upload is skipped.
+     */
+    suspend fun pushPendingUpload(item: PendingUploadEntity) {
+        val chatId = chatIdOrThrow()
+        val alreadySent = allMessages().any { it.id > 0 && captionId(it) == item.uploadId }
+        if (!alreadySent) {
+            val fileId = telegram.uploadFile(chatId, item.encryptedPath, "$ID_TAG${item.uploadId}")
+            val done = withTimeoutOrNull(UPLOAD_TIMEOUT_MS) {
+                telegram.fileProgress.map { it[fileId] }.filterNotNull().first { it.completed }
+            }
+            check(done != null) { "Upload did not finish" }
+        }
+        mutate { m ->
+            if (m.entries.any { it.id == item.uploadId }) {
+                m
+            } else {
+                m.add(
+                    ManifestEntry(
+                        item.uploadId, item.fileName, item.folderPath, item.sizeBytes,
+                        item.mimeType, null, item.createdAtEpochSec
+                    )
+                )
+            }
+        }
     }
 
     /** True if the channel already holds an encrypted manifest, i.e. there is existing data. */

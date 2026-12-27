@@ -6,14 +6,15 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [DriveFileEntity::class, DriveFolderEntity::class, BackedUpMediaEntity::class],
-    version = 6,
+    entities = [DriveFileEntity::class, DriveFolderEntity::class, BackedUpMediaEntity::class, PendingUploadEntity::class],
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun driveFileDao(): DriveFileDao
     abstract fun driveFolderDao(): DriveFolderDao
     abstract fun backedUpMediaDao(): BackedUpMediaDao
+    abstract fun pendingUploadDao(): PendingUploadDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
