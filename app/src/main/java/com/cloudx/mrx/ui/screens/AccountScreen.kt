@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Storage
@@ -34,7 +35,8 @@ fun AccountScreen(
     onRemoveAccount: (String) -> Unit,
     onLogOut: () -> Unit,
     themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onOpenHistory: () -> Unit = {}
 ) {
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var accountToRemove by remember { mutableStateOf<AccountInfo?>(null) }
@@ -118,6 +120,13 @@ fun AccountScreen(
                 HorizontalDivider()
             }
 
+            item {
+                OutlinedButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.History, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ব্যাকআপের ইতিহাস")
+                }
+            }
             item {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onAddAccount, modifier = Modifier.fillMaxWidth()) {

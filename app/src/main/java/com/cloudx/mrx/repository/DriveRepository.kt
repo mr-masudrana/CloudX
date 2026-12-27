@@ -29,6 +29,8 @@ const val TRASH_PATH = "/.Trash"
 private const val MANIFEST_TAG = "#manifest"
 private const val ID_TAG = "#id:"
 private const val MANIFEST_TIMEOUT_MS = 120_000L
+/** How many manifest versions to keep, so a bad change can be undone. */
+private const val MANIFEST_KEEP_VERSIONS = 5
 
 /**
  * Channel messages carry only an opaque id in their caption (#id:<uuid>).
@@ -122,7 +124,15 @@ class DriveRepository(
     /** Downloads the ciphertext, decrypts it into the app cache, and returns the plaintext file. */
     suspend fun downloadFile(entity: DriveFileEntity): File {
         val key = keyOrThrow()
-        val encryptedPath = telegram.downloadFileSync(entity.telegramFileId)
+        // TDLib file ids are only valid for the current session. If the saved one is stale,
+        // reload the folder, look up the fresh id by message id, and try once more.
+        val encryptedPath = try {
+            telegram.downloadFileSync(entity.telegramFileId)
+        } catch (e: Exception) {
+            refreshFolder(entity.folderPath)
+            val fresh = fileDao.getByMessageId(entity.messageId) ?: throw e
+            telegram.downloadFileSync(fresh.telegramFileId)
+        }
         val outDir = File(workDir, "decrypted").apply { mkdirs() }
         outDir.listFiles()?.forEach { it.delete() } // keep only one decrypted copy at a time
         val target = File(outDir, entity.fileName.replace('/', '_'))
@@ -207,6 +217,32 @@ class DriveRepository(
             if (doc != null) total += doc.document.size.toLong()
         }
         return total
+    }
+
+    data class ManifestVersion(val messageId: Long, val savedAtEpochSec: Long, val sizeBytes: Long)
+
+    /** Saved manifest versions, newest first. */
+    suspend fun listManifestVersions(): List<ManifestVersion> =
+        allMessages()
+            .filter { it.id > 0 && isManifest(it) }
+            .sortedByDescending { it.id }
+            .map { m ->
+                ManifestVersion(
+                    messageId = m.id,
+                    savedAtEpochSec = m.date.toLong(),
+                    sizeBytes = (m.content as TdApi.MessageDocument).document.document.size.toLong()
+                )
+            }
+
+    /**
+     * Makes an older version the current one by saving its content as a new version.
+     * Nothing is lost: the version it was restored from is still kept until it falls out of the history.
+     */
+    suspend fun restoreManifestVersion(version: ManifestVersion) = mutex.withLock {
+        val msg = allMessages().firstOrNull { it.id == version.messageId }
+            ?: error("Manifest version not found")
+        val old = readManifest(msg)
+        saveManifest(old.touched(nowSec()))
     }
 
     /** True if the channel already holds an encrypted manifest, i.e. there is existing data. */
@@ -297,8 +333,10 @@ class DriveRepository(
             val readBack = readManifest(newest)
             check(readBack.updatedAtEpochSec == manifest.updatedAtEpochSec) { "Manifest read-back mismatch" }
 
-            // Only now that the new copy is verified, remove the older manifests.
-            messages.filter { it.id > 0 && isManifest(it) && it.id != newest.id }
+            // Keep the newest few versions. Anything older is removed only after the new copy is verified.
+            messages.filter { it.id > 0 && isManifest(it) }
+                .sortedByDescending { it.id }
+                .drop(MANIFEST_KEEP_VERSIONS)
                 .forEach { telegram.deleteMessage(chatId, it.id) }
             cachedManifest = readBack
             cachedManifestMessageId = newest.id

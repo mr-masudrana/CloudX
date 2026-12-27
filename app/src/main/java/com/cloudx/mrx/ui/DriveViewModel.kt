@@ -222,6 +222,24 @@ class DriveViewModel(
     fun submitCode(code: String) = viewModelScope.launch { telegram.submitCode(code) }
     fun submitPassword(password: String) = viewModelScope.launch { telegram.submitPassword(password) }
 
+    private val _manifestVersions = MutableStateFlow<List<DriveRepository.ManifestVersion>>(emptyList())
+    val manifestVersions: StateFlow<List<DriveRepository.ManifestVersion>> = _manifestVersions.asStateFlow()
+
+    fun loadManifestVersions() = viewModelScope.launch {
+        runCatching { repository.listManifestVersions() }
+            .onSuccess { _manifestVersions.value = it }
+            .onFailure { _errorMessages.emit(it.message ?: "ইতিহাস লোড হয়নি") }
+    }
+
+    fun restoreManifestVersion(version: DriveRepository.ManifestVersion) = viewModelScope.launch {
+        runCatching { repository.restoreManifestVersion(version) }
+            .onSuccess {
+                refresh()
+                loadManifestVersions()
+            }
+            .onFailure { _errorMessages.emit(it.message ?: "ফেরানো যায়নি") }
+    }
+
     fun refresh() = refresh(currentPath.value)
     private fun refresh(path: String) = viewModelScope.launch {
         _isRefreshing.value = true

@@ -30,6 +30,9 @@ interface DriveFileDao {
         upsertAll(files)
     }
 
+    @Query("SELECT * FROM drive_files WHERE messageId = :messageId LIMIT 1")
+    suspend fun getByMessageId(messageId: Long): DriveFileEntity?
+
     @Query("DELETE FROM drive_files WHERE messageId = :messageId")
     suspend fun delete(messageId: Long)
 }

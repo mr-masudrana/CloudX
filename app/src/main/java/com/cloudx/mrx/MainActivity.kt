@@ -34,6 +34,7 @@ import com.cloudx.mrx.crypto.MasterKey
 import com.cloudx.mrx.setup.SetupStore
 import com.cloudx.mrx.ui.screens.RecoveryPhraseScreen
 import com.cloudx.mrx.ui.screens.RestorePhraseScreen
+import com.cloudx.mrx.ui.screens.ManifestHistoryScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             var showTrashScreen by remember { mutableStateOf(false) }
+            var showHistoryScreen by remember { mutableStateOf(false) }
             val trashFiles by viewModel.trashFiles.collectAsState()
             val accountDisplayName by viewModel.accountDisplayName.collectAsState()
             val storageUsedBytes by viewModel.storageUsedBytes.collectAsState()
@@ -151,6 +153,7 @@ class MainActivity : ComponentActivity() {
             val isSearchLoading by viewModel.isSearchLoading.collectAsState()
             val sortOption by viewModel.sortOption.collectAsState()
             val typeFilter by viewModel.typeFilter.collectAsState()
+            val manifestVersions by viewModel.manifestVersions.collectAsState()
 
             val pickFiles = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetMultipleContents()
@@ -170,7 +173,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val backEnabled = showAccountScreen || showTrashScreen || viewingFile != null ||
+            val backEnabled = showAccountScreen || showTrashScreen || showHistoryScreen || viewingFile != null ||
                 searchActive || currentPath != "/" || selectedIds.isNotEmpty()
             var backProgress by remember { mutableStateOf(0f) }
 
@@ -181,6 +184,7 @@ class MainActivity : ComponentActivity() {
                     when {
                         showAccountScreen -> showAccountScreen = false
                         showTrashScreen -> showTrashScreen = false
+                        showHistoryScreen -> showHistoryScreen = false
                         viewingFile != null -> viewingFile = null
                         searchActive -> viewModel.closeSearch()
                         selectedIds.isNotEmpty() -> viewModel.clearSelection()
@@ -224,6 +228,7 @@ class MainActivity : ComponentActivity() {
                 targetState = when {
                     showAccountScreen -> "account"
                     showTrashScreen -> "trash"
+                    showHistoryScreen -> "history"
                     viewingFile != null -> "viewer"
                     authState == AuthState.Ready && !recoveryDone -> "setup"
                     authState == AuthState.Ready -> "files"
@@ -232,6 +237,12 @@ class MainActivity : ComponentActivity() {
                 label = "screen"
             ) { screen ->
                 when (screen) {
+                    "history" -> ManifestHistoryScreen(
+                        versions = manifestVersions,
+                        onClose = { showHistoryScreen = false },
+                        onRefresh = viewModel::loadManifestVersions,
+                        onRestore = viewModel::restoreManifestVersion
+                    )
                     "trash" -> TrashScreen(
                         files = trashFiles,
                         onClose = { showTrashScreen = false },
@@ -252,7 +263,8 @@ class MainActivity : ComponentActivity() {
                         onRemoveAccount = { id -> app.accountStore.removeAccount(id) },
                         onLogOut = { viewModel.logOut { restartApp() } },
                         themeMode = themeMode,
-                        onThemeModeChange = { mode -> themeMode = mode; themePrefs.mode = mode }
+                        onThemeModeChange = { mode -> themeMode = mode; themePrefs.mode = mode },
+                        onOpenHistory = { showHistoryScreen = true }
                     )
                     "viewer" -> {
                         val (entity, file) = viewingFile!!
