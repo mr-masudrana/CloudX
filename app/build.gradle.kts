@@ -27,11 +27,34 @@ android {
         applicationId = "com.cloudx.mrx"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
+        // CI-তে প্রতিটি run-এর নম্বর versionCode হিসেবে যায়, লোকাল বিল্ডে 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "0.1.0"
 
         buildConfigField("int", "TG_API_ID", tgApiId)
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
+    }
+
+    // Release signing: CI-তে KEYSTORE_PATH সেট থাকলে release APK/AAB signed হয়।
+    // লোকাল ডেভে env না থাকলে debug build-এর মতোই কাজ করে।
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (ksPath != null) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // R8 চালু করলে TDLib, bitcoinj ও serialization-এর জন্য আলাদা নিয়ম লাগবে, তাই আপাতত বন্ধ
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures {
@@ -84,7 +107,7 @@ dependencies {
 
     implementation("org.bitcoinj:bitcoinj-core:0.16.3")
     testImplementation("junit:junit:4.13.2")
-    
+
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
     // TDLib: NOT on Maven. Either:
