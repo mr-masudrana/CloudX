@@ -43,6 +43,31 @@ private const val UPLOAD_TIMEOUT_MS = 300_000L
  *
  * Every change writes a new manifest first, reads it back, and only then deletes the old one.
  */
+enum class StorageCategory { IMAGE, VIDEO, AUDIO, DOCUMENT, OTHER }
+
+fun categoryOf(mime: String?): StorageCategory = when {
+    mime == null -> StorageCategory.OTHER
+    mime.startsWith("image/") -> StorageCategory.IMAGE
+    mime.startsWith("video/") -> StorageCategory.VIDEO
+    mime.startsWith("audio/") -> StorageCategory.AUDIO
+    mime == "application/pdf" || mime.contains("document") || mime.contains("text") ||
+        mime.contains("word") || mime.contains("sheet") || mime.contains("presentation") -> StorageCategory.DOCUMENT
+    else -> StorageCategory.OTHER
+}
+
+data class RecentFile(val name: String, val sizeBytes: Long, val createdAtEpochSec: Long, val folder: String)
+
+data class StorageSummary(
+    val totalBytes: Long,
+    val fileCount: Int,
+    val bytesByCategory: Map<StorageCategory, Long>,
+    val trashBytes: Long,
+    val trashCount: Int,
+    val backupCount: Int,
+    val lastBackupEpochSec: Long?,
+    val recent: List<RecentFile>
+)
+
 class DriveRepository(
     private val telegram: TelegramClient,
     private val fileDao: DriveFileDao,
@@ -282,6 +307,27 @@ class DriveRepository(
     /** Source ids already stored in the manifest. Lets a reinstalled app skip photos it backed up before. */
     suspend fun backedUpSourceIds(): Set<String> =
         loadManifest().entries.mapNotNull { it.sourceId }.toSet()
+
+    /** Totals, categories, trash and backup status, all from the manifest. Sizes are the original file sizes. */
+    suspend fun storageSummary(): StorageSummary {
+        val m = loadManifest()
+        val live = m.entries.filter { it.folder != TRASH_PATH }
+        val trash = m.trashed()
+        val backups = live.filter { it.sourceId != null }
+        return StorageSummary(
+            totalBytes = live.sumOf { it.sizeBytes },
+            fileCount = live.size,
+            bytesByCategory = live.groupBy { categoryOf(it.mimeType) }
+                .mapValues { (_, list) -> list.sumOf { it.sizeBytes } },
+            trashBytes = trash.sumOf { it.sizeBytes },
+            trashCount = trash.size,
+            backupCount = backups.size,
+            lastBackupEpochSec = backups.maxOfOrNull { it.createdAtEpochSec },
+            recent = live.sortedByDescending { it.createdAtEpochSec }.take(8).map {
+                RecentFile(it.name, it.sizeBytes, it.createdAtEpochSec, it.folder)
+            }
+        )
+    }
 
     /** True if the channel already holds an encrypted manifest, i.e. there is existing data. */
     suspend fun hasManifest(): Boolean = allMessages().any { it.id > 0 && isManifest(it) }

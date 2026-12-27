@@ -38,6 +38,7 @@ import com.cloudx.mrx.sync.UploadQueue
 import com.cloudx.mrx.sync.UploadStatus
 import com.cloudx.mrx.ui.screens.UploadStatusCard
 import com.cloudx.mrx.ui.screens.ManifestHistoryScreen
+import com.cloudx.mrx.ui.screens.StorageScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
             }
             var showTrashScreen by remember { mutableStateOf(false) }
             var showHistoryScreen by remember { mutableStateOf(false) }
+            var showStorageScreen by remember { mutableStateOf(false) }
             val trashFiles by viewModel.trashFiles.collectAsState()
             val accountDisplayName by viewModel.accountDisplayName.collectAsState()
             val storageUsedBytes by viewModel.storageUsedBytes.collectAsState()
@@ -160,6 +162,7 @@ class MainActivity : ComponentActivity() {
             val pendingFlow = remember { db.pendingUploadDao().observeAll() }
             val pendingUploads by pendingFlow.collectAsState(initial = emptyList())
             val uploadState by UploadStatus.state.collectAsState()
+            val storageSummary by viewModel.storageSummary.collectAsState()
 
             val pickFiles = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetMultipleContents()
@@ -179,7 +182,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val backEnabled = showAccountScreen || showTrashScreen || showHistoryScreen || viewingFile != null ||
+            val backEnabled = showAccountScreen || showTrashScreen || showHistoryScreen || showStorageScreen || viewingFile != null ||
                 searchActive || currentPath != "/" || selectedIds.isNotEmpty()
             var backProgress by remember { mutableStateOf(0f) }
 
@@ -191,6 +194,7 @@ class MainActivity : ComponentActivity() {
                         showAccountScreen -> showAccountScreen = false
                         showTrashScreen -> showTrashScreen = false
                         showHistoryScreen -> showHistoryScreen = false
+                        showStorageScreen -> showStorageScreen = false
                         viewingFile != null -> viewingFile = null
                         searchActive -> viewModel.closeSearch()
                         selectedIds.isNotEmpty() -> viewModel.clearSelection()
@@ -235,6 +239,7 @@ class MainActivity : ComponentActivity() {
                     showAccountScreen -> "account"
                     showTrashScreen -> "trash"
                     showHistoryScreen -> "history"
+                    showStorageScreen -> "storage"
                     viewingFile != null -> "viewer"
                     authState == AuthState.Ready && !recoveryDone -> "setup"
                     authState == AuthState.Ready -> "files"
@@ -243,6 +248,13 @@ class MainActivity : ComponentActivity() {
                 label = "screen"
             ) { screen ->
                 when (screen) {
+                    "storage" -> StorageScreen(
+                        summary = storageSummary,
+                        pendingCount = pendingUploads.size,
+                        backupEnabled = autoBackupEnabled,
+                        onClose = { showStorageScreen = false },
+                        onRefresh = viewModel::loadStorageSummary
+                    )
                     "history" -> ManifestHistoryScreen(
                         versions = manifestVersions,
                         onClose = { showHistoryScreen = false },
@@ -270,7 +282,8 @@ class MainActivity : ComponentActivity() {
                         onLogOut = { viewModel.logOut { restartApp() } },
                         themeMode = themeMode,
                         onThemeModeChange = { mode -> themeMode = mode; themePrefs.mode = mode },
-                        onOpenHistory = { showHistoryScreen = true }
+                        onOpenHistory = { showHistoryScreen = true; viewModel.loadManifestVersions() },
+                        onOpenStorage = { showStorageScreen = true }
                     )
                     "viewer" -> {
                         val (entity, file) = viewingFile!!

@@ -36,7 +36,8 @@ fun AccountScreen(
     onLogOut: () -> Unit,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
-    onOpenHistory: () -> Unit = {}
+    onOpenHistory: () -> Unit = {},
+    onOpenStorage: () -> Unit = {}
 ) {
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var accountToRemove by remember { mutableStateOf<AccountInfo?>(null) }
@@ -120,6 +121,14 @@ fun AccountScreen(
                 HorizontalDivider()
             }
 
+            item {
+                OutlinedButton(onClick = onOpenStorage, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Storage, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("স্টোরেজ ও ব্যাকআপ")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             item {
                 OutlinedButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.History, contentDescription = null)

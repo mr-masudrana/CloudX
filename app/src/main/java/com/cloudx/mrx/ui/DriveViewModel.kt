@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloudx.mrx.data.DriveFileEntity
 import com.cloudx.mrx.repository.DriveRepository
+import com.cloudx.mrx.repository.StorageSummary
 import com.cloudx.mrx.manifest.ManifestEvents
 import kotlinx.coroutines.flow.drop
 import com.cloudx.mrx.repository.TRASH_PATH
@@ -247,6 +248,15 @@ class DriveViewModel(
                 loadManifestVersions()
             }
             .onFailure { _errorMessages.emit(it.message ?: "ফেরানো যায়নি") }
+    }
+
+    private val _storageSummary = MutableStateFlow<StorageSummary?>(null)
+    val storageSummary: StateFlow<StorageSummary?> = _storageSummary.asStateFlow()
+
+    fun loadStorageSummary() = viewModelScope.launch {
+        runCatching { repository.storageSummary() }
+            .onSuccess { _storageSummary.value = it }
+            .onFailure { _errorMessages.emit(it.message ?: "হিসাব করা যায়নি") }
     }
 
     fun refresh() = refresh(currentPath.value)
